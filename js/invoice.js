@@ -12,10 +12,10 @@
 
   const DEFAULT_SETTINGS = {
     name: "Cougar Guy Customs",
-    owner: "Tony Augustine",
-    address: "",
-    phone: "",
-    email: "",
+    owner: "Anthony Augustine",
+    address: "613 East 15th St.\nKearney, MO 64060",
+    phone: "816-210-4779",
+    email: "6t8cougarguy@gmail.com",
     nextNumber: 1001,
     taxRate: 0,
     notes: "Payment due per the terms above. Please make checks payable to Cougar Guy Customs.\nThank you for your business!",

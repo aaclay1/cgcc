@@ -1,6 +1,6 @@
 # Cougar Guy Customs – Invoice Generator
 
-A small, static invoice generator for **Cougar Guy Customs** (Tony Augustine), served at
+A small, static invoice generator for **Cougar Guy Customs** (Anthony Augustine), served at
 `cgcc.claysites.com` on Hostinger.
 
 It is plain HTML, CSS and JavaScript: no build step, no server code and no database.
