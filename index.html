@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cougar Guy Customs · Invoice</title>
+<link rel="icon" href="assets/logo.png">
+<link rel="stylesheet" href="css/invoice.css">
+</head>
+<body>
+
+<header class="toolbar no-print">
+  <div class="brand">
+    <img src="assets/logo.png" alt="" class="brand-logo">
+    <span>Cougar Guy Customs <small>Invoice Generator</small></span>
+  </div>
+  <nav class="actions">
+    <button type="button" id="btnNew">New</button>
+    <button type="button" id="btnSave">Save</button>
+    <button type="button" id="btnHistory">Saved invoices</button>
+    <button type="button" id="btnSettings">Business info</button>
+    <button type="button" id="btnPrint" class="primary">Print / Save PDF</button>
+  </nav>
+</header>
+
+<main>
+  <article class="page" id="invoice">
+    <section class="head">
+      <div class="from">
+        <img src="assets/logo.png" alt="Cougar Guy Customs logo" class="logo">
+        <div class="from-text">
+          <div class="biz-name" data-biz="name"></div>
+          <div data-biz="owner"></div>
+          <div data-biz="address" class="pre"></div>
+          <div data-biz="phone"></div>
+          <div data-biz="email"></div>
+        </div>
+      </div>
+      <div class="title-block">
+        <h1>INVOICE</h1>
+        <table class="meta">
+          <tr><th>Invoice #</th><td><input id="invNumber" class="f"></td></tr>
+          <tr><th>Date</th><td><input id="invDate" type="date" class="f"></td></tr>
+          <tr><th>Terms</th><td>
+            <select id="invTerms" class="f">
+              <option>Due on receipt</option>
+              <option>Net 15</option>
+              <option>Net 30</option>
+              <option>Prepaid</option>
+            </select></td></tr>
+          <tr><th>Due date</th><td><input id="invDue" type="date" class="f"></td></tr>
+          <tr><th>Customer PO #</th><td><input id="invPo" class="f" placeholder="optional"></td></tr>
+        </table>
+      </div>
+    </section>
+
+    <section class="parties">
+      <div class="party">
+        <h2>Bill To
+          <span class="no-print party-tools">
+            <select id="customerPick" title="Saved customers"><option value="">Saved customers…</option></select>
+            <button type="button" id="btnSaveCustomer" class="mini">Save customer</button>
+          </span>
+        </h2>
+        <input id="billName" class="f strong" placeholder="Customer / company name">
+        <input id="billContact" class="f" placeholder="Attn: contact (optional)">
+        <textarea id="billAddress" class="f" rows="2" placeholder="Street&#10;City, ST ZIP"></textarea>
+        <input id="billPhone" class="f" placeholder="Phone">
+        <input id="billEmail" class="f" placeholder="Email">
+      </div>
+      <div class="party">
+        <h2>Ship To
+          <label class="no-print same"><input type="checkbox" id="shipSame" checked> Same as Bill To</label>
+        </h2>
+        <div id="shipFields">
+          <input id="shipName" class="f strong" placeholder="Name">
+          <textarea id="shipAddress" class="f" rows="2" placeholder="Street&#10;City, ST ZIP"></textarea>
+        </div>
+        <div id="shipSameText" class="muted">Same as Bill To</div>
+        <div class="ship-via">
+          <span class="label">Ship via</span>
+          <input id="shipVia" class="f" placeholder="e.g. UPS Ground">
+        </div>
+      </div>
+    </section>
+
+    <table class="items">
+      <colgroup>
+        <col class="c-sku"><col class="c-desc"><col class="c-qty"><col class="c-price"><col class="c-ext"><col class="c-del no-print">
+      </colgroup>
+      <thead>
+        <tr>
+          <th>SKU</th><th>Description</th><th class="num">Qty</th><th class="num">Unit Price</th><th class="num">Extended</th><th class="no-print"></th>
+        </tr>
+      </thead>
+      <tbody id="itemRows"></tbody>
+    </table>
+    <button type="button" id="btnAddRow" class="no-print add-row">+ Add line</button>
+
+    <section class="bottom">
+      <div class="notes">
+        <h2>Notes &amp; Payment Instructions</h2>
+        <textarea id="notes" class="f" rows="4"></textarea>
+      </div>
+      <table class="totals">
+        <tr><th>Total Qty</th><td id="tQty">0</td></tr>
+        <tr><th>Subtotal</th><td id="tSub">$0.00</td></tr>
+        <tr><th>Tax <input id="taxRate" class="f pct" type="number" step="0.01" min="0" value="0">%</th><td id="tTax">$0.00</td></tr>
+        <tr><th>Shipping</th><td><input id="shipping" class="f num" type="number" step="0.01" min="0" value="0"></td></tr>
+        <tr class="grand"><th>Total Due</th><td id="tTotal">$0.00</td></tr>
+      </table>
+    </section>
+
+    <footer class="thanks" data-biz="footer"></footer>
+  </article>
+</main>
+
+<!-- Business info dialog -->
+<dialog id="dlgSettings" class="no-print">
+  <form method="dialog">
+    <h2>Business info</h2>
+    <p class="muted">Shown at the top of every invoice. Saved in this browser.</p>
+    <label>Business name <input name="name"></label>
+    <label>Owner / contact <input name="owner"></label>
+    <label>Address <textarea name="address" rows="2"></textarea></label>
+    <label>Phone <input name="phone"></label>
+    <label>Email <input name="email"></label>
+    <label>Next invoice number <input name="nextNumber" type="number" min="1"></label>
+    <label>Default tax rate (%) <input name="taxRate" type="number" step="0.01" min="0"></label>
+    <label>Default notes / payment instructions <textarea name="notes" rows="3"></textarea></label>
+    <label>Footer line <input name="footer"></label>
+    <menu><button value="cancel">Cancel</button><button value="ok" class="primary">Save</button></menu>
+  </form>
+</dialog>
+
+<!-- Saved invoices dialog -->
+<dialog id="dlgHistory" class="no-print">
+  <form method="dialog">
+    <h2>Saved invoices</h2>
+    <p class="muted">Stored in this browser only. Use Export to back them up or move them to another computer.</p>
+    <table class="history">
+      <thead><tr><th>#</th><th>Date</th><th>Customer</th><th class="num">Total</th><th></th></tr></thead>
+      <tbody id="historyRows"></tbody>
+    </table>
+    <menu>
+      <button type="button" id="btnExport">Export backup</button>
+      <label class="button">Import backup <input type="file" id="fileImport" accept="application/json" hidden></label>
+      <button value="close" class="primary">Close</button>
+    </menu>
+  </form>
+</dialog>
+
+<div id="toast" class="no-print" role="status"></div>
+
+<script src="js/invoice.js"></script>
+</body>
+</html>
