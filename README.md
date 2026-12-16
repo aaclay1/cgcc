@@ -40,14 +40,15 @@ api/config.sample.php    copy to api/config.php on the server (config.php is git
 sql/001_schema.sql       tables: customers, invoices, invoice_items, settings
 sql/002_terms_shipping.sql  adds terms + ship-to columns to invoices
 sql/003_estimates.sql    adds the invoice/estimate type
+sql/schema_fresh_install.sql  001 + 002 + 003 in one script, for an empty database
 ```
 
 ## Setting it up on Hostinger
 1. **Database.** In hPanel → Databases → MySQL Databases, create a database and user.
    Note the database name, user name and password.
 2. **Tables.** Open phpMyAdmin for that database. In the SQL tab, run
-   `sql/001_schema.sql`, then `sql/002_terms_shipping.sql`, then `sql/003_estimates.sql`.
-   If you already ran the SQL from the chat, start at `002`.
+   `sql/schema_fresh_install.sql` on an empty database. If you already ran the first SQL
+   from the chat, run `sql/002_terms_shipping.sql` and then `sql/003_estimates.sql` instead.
 3. **Subdomain.** In Domains → Subdomains, create `cgcc` under `claysites.com`. Upload this
    repo's files into its folder (for example `public_html/cgcc`), or connect the repo under
    Advanced → Git.
