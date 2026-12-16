@@ -20,8 +20,15 @@
     <button type="button" id="btnHistory">Saved invoices</button>
     <button type="button" id="btnSettings">Business info</button>
     <button type="button" id="btnPrint" class="primary">Print / Save PDF</button>
+    <button type="button" id="btnLogout" title="Sign out">Sign out</button>
   </nav>
 </header>
+
+<div id="importBanner" class="banner no-print" hidden>
+  <span id="importBannerText"></span>
+  <button type="button" id="btnImportLocal" class="primary">Import to database</button>
+  <button type="button" id="btnImportDismiss">Not now</button>
+</div>
 
 <main>
   <article class="page" id="invoice">
@@ -50,6 +57,13 @@
             </select></td></tr>
           <tr><th>Due date</th><td><input id="invDue" type="date" class="f"></td></tr>
           <tr><th>Customer PO #</th><td><input id="invPo" class="f" placeholder="optional"></td></tr>
+          <tr class="no-print"><th>Status</th><td>
+            <select id="invStatus" class="f">
+              <option value="draft">Draft</option>
+              <option value="sent">Sent</option>
+              <option value="paid">Paid</option>
+              <option value="void">Void</option>
+            </select></td></tr>
         </table>
       </div>
     </section>
@@ -64,7 +78,14 @@
         </h2>
         <input id="billName" class="f strong" placeholder="Customer / company name">
         <input id="billContact" class="f" placeholder="Attn: contact (optional)">
-        <textarea id="billAddress" class="f" rows="2" placeholder="Street&#10;City, ST ZIP"></textarea>
+        <input id="billAddress1" class="f" placeholder="Street address">
+        <input id="billAddress2" class="f" placeholder="Suite / unit (optional)">
+        <div class="csz">
+          <input id="billCity" class="f" placeholder="City">
+          <input id="billState" class="f" placeholder="ST" maxlength="50">
+          <input id="billZip" class="f" placeholder="ZIP">
+        </div>
+        <div id="billCszPrint" class="print-text"></div>
         <input id="billPhone" class="f" placeholder="Phone">
         <input id="billEmail" class="f" placeholder="Email">
       </div>
@@ -119,7 +140,7 @@
 <dialog id="dlgSettings" class="no-print">
   <form method="dialog">
     <h2>Business info</h2>
-    <p class="muted">Shown at the top of every invoice. Saved in this browser.</p>
+    <p class="muted">Shown at the top of every invoice. Saved in the database.</p>
     <label>Business name <input name="name"></label>
     <label>Owner / contact <input name="owner"></label>
     <label>Address <textarea name="address" rows="2"></textarea></label>
@@ -137,9 +158,10 @@
 <dialog id="dlgHistory" class="no-print">
   <form method="dialog">
     <h2>Saved invoices</h2>
-    <p class="muted">Stored in this browser only. Use Export to back them up or move them to another computer.</p>
+    <p class="muted">Stored in the Cougar Guy Customs database. Export makes a backup file you can keep.</p>
+    <input type="search" id="historySearch" placeholder="Search by number, customer or status" class="search">
     <table class="history">
-      <thead><tr><th>#</th><th>Date</th><th>Customer</th><th class="num">Total</th><th></th></tr></thead>
+      <thead><tr><th>#</th><th>Date</th><th>Customer</th><th>Status</th><th class="num">Total</th><th></th></tr></thead>
       <tbody id="historyRows"></tbody>
     </table>
     <menu>
@@ -147,6 +169,17 @@
       <label class="button">Import backup <input type="file" id="fileImport" accept="application/json" hidden></label>
       <button value="close" class="primary">Close</button>
     </menu>
+  </form>
+</dialog>
+
+<!-- Sign-in dialog -->
+<dialog id="dlgLogin" class="no-print">
+  <form id="loginForm">
+    <img src="assets/logo.png" alt="" class="login-logo">
+    <h2>Sign in</h2>
+    <label>Password <input type="password" id="loginPassword" autocomplete="current-password" required></label>
+    <p id="loginError" class="error" role="alert"></p>
+    <menu><button type="submit" class="primary">Sign in</button></menu>
   </form>
 </dialog>
 

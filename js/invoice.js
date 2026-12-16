@@ -1,15 +1,20 @@
 /* Cougar Guy Customs – invoice generator.
-   Everything runs in the browser; data is kept in localStorage. */
+   Customers, invoices and business info live in MySQL behind api/.
+   The browser only keeps an unsaved draft of the invoice on screen. */
 (function () {
   "use strict";
 
-  const KEYS = {
-    settings: "cgcc.settings",
-    invoices: "cgcc.invoices",
-    customers: "cgcc.customers",
-    draft: "cgcc.draft",
-  };
+  const DRAFT_KEY = "cgcc.draft.v2";
+  // Where version 1 of the app kept everything (imported once, then left alone).
+  const LEGACY = { invoices: "cgcc.invoices", customers: "cgcc.customers", settings: "cgcc.settings", dismissed: "cgcc.legacyImportDismissed" };
 
+  // Business info: field name in the app → key in the settings table.
+  const BIZ = {
+    name: "business_name", owner: "business_owner", address: "business_address",
+    phone: "business_phone", email: "business_email",
+    nextNumber: "next_invoice_number", taxRate: "default_tax_rate",
+    notes: "default_notes", footer: "footer",
+  };
   const DEFAULT_SETTINGS = {
     name: "Cougar Guy Customs",
     owner: "Anthony Augustine",
@@ -25,15 +30,16 @@
   const $ = (id) => document.getElementById(id);
   const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
   const num = (v) => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
-  const round2 = (n) => Math.round(n * 100) / 100;
-
-  const load = (k, fallback) => {
-    try { const v = JSON.parse(localStorage.getItem(k)); return v ?? fallback; }
-    catch { return fallback; }
+  const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+  const loadLocal = (k, fallback) => {
+    try { const v = JSON.parse(localStorage.getItem(k)); return v ?? fallback; } catch { return fallback; }
   };
-  const store = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+  const storeLocal = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } };
 
-  let settings = Object.assign({}, DEFAULT_SETTINGS, load(KEYS.settings, {}));
+  let settings = Object.assign({}, DEFAULT_SETTINGS);
+  let customers = [];
+  let currentId = null;          // database id of the invoice on screen, null when new
+  let currentCustomerId = null;  // database id of the Bill To customer, when picked or saved
 
   /* ---------- toast ---------- */
   let toastTimer;
@@ -42,32 +48,105 @@
     t.textContent = msg;
     t.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove("show"), 2200);
+    toastTimer = setTimeout(() => t.classList.remove("show"), 3500);
   }
 
-  /* ---------- business header ---------- */
-  function renderBusiness() {
-    document.querySelectorAll("[data-biz]").forEach((el) => {
-      el.textContent = settings[el.dataset.biz] || "";
+  /* ---------- API ---------- */
+  let loginWaiters = [];
+  async function api(action, body, query = "") {
+    const opts = { method: body === undefined ? "GET" : "POST", credentials: "same-origin", headers: {} };
+    if (body !== undefined) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    let res;
+    try {
+      res = await fetch(`api/?action=${encodeURIComponent(action)}${query}`, opts);
+    } catch {
+      throw new Error("Can't reach the server. Check your connection.");
+    }
+    let data = {};
+    try { data = await res.json(); } catch { /* not JSON */ }
+    if (res.status === 401 && action !== "login") {
+      await requireLogin();               // sign in, then retry
+      return api(action, body, query);
+    }
+    if (!res.ok) throw new Error(data.error || `Server error (${res.status})`);
+    return data;
+  }
+
+  function requireLogin() {
+    return new Promise((resolve) => {
+      loginWaiters.push(resolve);
+      if (!$("dlgLogin").open) {
+        $("loginError").textContent = "";
+        $("dlgLogin").showModal();
+        $("loginPassword").focus();
+      }
     });
+  }
+  $("loginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("loginError").textContent = "";
+    try {
+      await api("login", { password: $("loginPassword").value });
+      $("loginPassword").value = "";
+      $("dlgLogin").close();
+      const w = loginWaiters; loginWaiters = [];
+      w.forEach((r) => r());
+    } catch (err) {
+      $("loginError").textContent = err.message;
+    }
+  });
+  $("dlgLogin").addEventListener("cancel", (e) => e.preventDefault()); // can't dismiss without signing in
+
+  /* ---------- settings ---------- */
+  function settingsFromServer(s) {
+    const out = Object.assign({}, DEFAULT_SETTINGS);
+    Object.entries(BIZ).forEach(([k, key]) => { if (s[key] !== undefined && s[key] !== null && s[key] !== "") out[k] = s[key]; });
+    out.nextNumber = parseInt(out.nextNumber, 10) || DEFAULT_SETTINGS.nextNumber;
+    out.taxRate = num(out.taxRate);
+    return out;
+  }
+  function settingsToServer(s) {
+    const out = {};
+    Object.entries(BIZ).forEach(([k, key]) => { if (s[k] !== undefined && s[k] !== null) out[key] = String(s[k]); });
+    return out;
+  }
+  async function loadSettings() {
+    const { settings: s } = await api("settings");
+    // First run: the table only has the counter and tax rate, so store the business details too.
+    if (!s.business_name) {
+      const seeded = Object.assign({}, DEFAULT_SETTINGS, { nextNumber: s.next_invoice_number || 1001, taxRate: s.default_tax_rate || 0 });
+      const r = await api("settings", settingsToServer(seeded));
+      settings = settingsFromServer(r.settings);
+    } else {
+      settings = settingsFromServer(s);
+    }
+    renderBusiness();
+  }
+
+  function renderBusiness() {
+    document.querySelectorAll("[data-biz]").forEach((el) => { el.textContent = settings[el.dataset.biz] || ""; });
   }
 
   /* ---------- line items ---------- */
   function autoGrow(ta) { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; }
+  const fmt2 = (el) => { if (el.value !== "") el.value = num(el.value).toFixed(2); };
 
   function addRow(item = {}) {
     const tr = document.createElement("tr");
     tr.innerHTML =
-      '<td><input class="f sku" placeholder="SKU"></td>' +
-      '<td><textarea class="f desc" rows="1" placeholder="Part / service description"></textarea></td>' +
+      '<td><input class="f sku" placeholder="SKU" maxlength="50"></td>' +
+      '<td><textarea class="f desc" rows="1" placeholder="Part / service description" maxlength="500"></textarea></td>' +
       '<td><input class="f num qty" type="number" step="1" min="0"></td>' +
       '<td><input class="f num price" type="number" step="0.01" min="0"></td>' +
       '<td class="ext">$0.00</td>' +
       '<td class="no-print"><button type="button" class="del" title="Remove line">×</button></td>';
     tr.querySelector(".sku").value = item.sku || "";
-    tr.querySelector(".desc").value = item.desc || "";
-    tr.querySelector(".qty").value = item.qty ?? 1;
-    tr.querySelector(".price").value = item.price === undefined || item.price === "" ? "" : num(item.price).toFixed(2);
+    tr.querySelector(".desc").value = item.description || "";
+    tr.querySelector(".qty").value = item.quantity ?? 1;
+    tr.querySelector(".price").value = item.unitPrice === undefined || item.unitPrice === "" ? "" : num(item.unitPrice).toFixed(2);
     tr.querySelector(".del").addEventListener("click", () => { tr.remove(); recalc(); });
     $("itemRows").appendChild(tr);
     autoGrow(tr.querySelector(".desc"));
@@ -77,9 +156,9 @@
   function readItems() {
     return [...$("itemRows").rows].map((tr) => ({
       sku: tr.querySelector(".sku").value.trim(),
-      desc: tr.querySelector(".desc").value.trim(),
-      qty: num(tr.querySelector(".qty").value),
-      price: num(tr.querySelector(".price").value),
+      description: tr.querySelector(".desc").value.trim(),
+      quantity: num(tr.querySelector(".qty").value),
+      unitPrice: num(tr.querySelector(".price").value),
     }));
   }
 
@@ -91,7 +170,6 @@
       const p = num(tr.querySelector(".price").value);
       const ext = round2(q * p);
       tr.querySelector(".ext").textContent = money.format(ext);
-      // hide blank lines when printing
       const blank = !tr.querySelector(".sku").value && !tr.querySelector(".desc").value && !p;
       tr.classList.toggle("empty-print", blank);
       qty += q; sub += ext;
@@ -109,14 +187,11 @@
   }
 
   /* ---------- dates / terms ---------- */
-  const today = () => {
-    const d = new Date();
-    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  };
-  function addDays(iso, days) {
-    const d = new Date(iso + "T12:00:00");
-    d.setDate(d.getDate() + days);
-    return d.toISOString().slice(0, 10);
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const today = () => iso(new Date());
+  function addDays(date, days) {
+    const [y, m, d] = date.split("-").map(Number);
+    return iso(new Date(y, m - 1, d + days));
   }
   function updateDue() {
     const date = $("invDate").value || today();
@@ -124,191 +199,315 @@
     $("invDue").value = addDays(date, m ? +m[1] : 0);
   }
 
-  /* ---------- ship-to toggle ---------- */
-  function syncShipSame() {
-    $("invoice").classList.toggle("shipping-same", $("shipSame").checked);
+  function syncShipSame() { $("invoice").classList.toggle("shipping-same", $("shipSame").checked); }
+
+  /* ---------- customer fields ---------- */
+  const CUST = { name: "billName", contactName: "billContact", address1: "billAddress1", address2: "billAddress2",
+    city: "billCity", state: "billState", zip: "billZip", phone: "billPhone", email: "billEmail" };
+
+  function readCustomer() {
+    const c = { id: currentCustomerId };
+    Object.entries(CUST).forEach(([k, id]) => (c[k] = $(id).value.trim()));
+    return c;
+  }
+  function writeCustomer(c = {}) {
+    Object.entries(CUST).forEach(([k, id]) => ($(id).value = c[k] || ""));
+    currentCustomerId = c.id || null;
   }
 
-  /* ---------- whole-invoice read/write ---------- */
-  const FIELDS = ["invNumber", "invDate", "invTerms", "invDue", "invPo",
-    "billName", "billContact", "billAddress", "billPhone", "billEmail",
-    "shipName", "shipAddress", "shipVia", "notes", "taxRate", "shipping"];
-
+  /* ---------- whole invoice ---------- */
   function readInvoice() {
-    const inv = {};
-    FIELDS.forEach((f) => (inv[f] = $(f).value));
-    inv.shipSame = $("shipSame").checked;
-    inv.items = readItems();
-    return inv;
+    return {
+      id: currentId,
+      invoiceNumber: $("invNumber").value.trim(),
+      invoiceDate: $("invDate").value,
+      dueDate: $("invDue").value,
+      terms: $("invTerms").value,
+      status: $("invStatus").value,
+      poNumber: $("invPo").value.trim(),
+      customer: readCustomer(),
+      shipSame: $("shipSame").checked,
+      shipName: $("shipName").value.trim(),
+      shipAddress: $("shipAddress").value.trim(),
+      shipVia: $("shipVia").value.trim(),
+      notes: $("notes").value,
+      taxRate: num($("taxRate").value),
+      shipping: num($("shipping").value),
+      items: readItems(),
+    };
   }
 
   function writeInvoice(inv) {
-    FIELDS.forEach((f) => { if (inv[f] !== undefined) $(f).value = inv[f]; });
-    $("shipping").value = num(inv.shipping).toFixed(2);
+    currentId = inv.id || null;
+    $("invNumber").value = inv.invoiceNumber ?? "";
+    $("invDate").value = inv.invoiceDate || today();
+    $("invDue").value = inv.dueDate || "";
+    $("invTerms").value = inv.terms || "Due on receipt";
+    $("invStatus").value = inv.status || "draft";
+    $("invPo").value = inv.poNumber || "";
+    writeCustomer(inv.customer || {});
     $("shipSame").checked = inv.shipSame !== false;
+    $("shipName").value = inv.shipName || "";
+    $("shipAddress").value = inv.shipAddress || "";
+    $("shipVia").value = inv.shipVia || "";
+    $("notes").value = inv.notes ?? settings.notes;
+    $("taxRate").value = inv.taxRate ?? settings.taxRate;
+    $("shipping").value = num(inv.shipping).toFixed(2);
     syncShipSame();
     $("itemRows").innerHTML = "";
     (inv.items && inv.items.length ? inv.items : [{}]).forEach(addRow);
+    if (!$("invDue").value) updateDue();
     recalc();
     document.querySelectorAll("textarea.f").forEach(autoGrow);
   }
 
-  function blankInvoice() {
-    return {
-      invNumber: String(settings.nextNumber),
-      invDate: today(),
-      invTerms: "Due on receipt",
-      invPo: "",
-      billName: "", billContact: "", billAddress: "", billPhone: "", billEmail: "",
-      shipName: "", shipAddress: "", shipVia: "",
-      shipSame: true,
-      notes: settings.notes,
-      taxRate: settings.taxRate,
-      shipping: 0,
-      items: [{}],
-    };
-  }
-
   function newInvoice() {
-    writeInvoice(blankInvoice());
-    updateDue();
-    recalc();
+    writeInvoice({ invoiceNumber: String(settings.nextNumber), invoiceDate: today(), shipping: 0 });
   }
 
   let draftTimer;
   function saveDraft() {
     clearTimeout(draftTimer);
-    draftTimer = setTimeout(() => store(KEYS.draft, readInvoice()), 300);
+    draftTimer = setTimeout(() => storeLocal(DRAFT_KEY, readInvoice()), 300);
+  }
+
+  /* ---------- save invoice ---------- */
+  async function saveInvoice() {
+    const inv = readInvoice();
+    if (!/^\d+$/.test(inv.invoiceNumber)) { toast("Invoice number must be a whole number"); return; }
+    if (!inv.customer.name) { toast("Add a customer name first"); return; }
+    $("btnSave").disabled = true;
+    try {
+      const { invoice } = await api("invoice", inv);
+      currentId = invoice.id;
+      currentCustomerId = invoice.customerId;
+      settings.nextNumber = Math.max(settings.nextNumber, invoice.invoiceNumber + 1);
+      saveDraft();
+      await loadCustomers();
+      toast(inv.id ? `Invoice ${invoice.invoiceNumber} updated` : `Invoice ${invoice.invoiceNumber} saved`);
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      $("btnSave").disabled = false;
+    }
   }
 
   /* ---------- saved invoices ---------- */
-  function saveInvoice() {
-    const inv = readInvoice();
-    if (!inv.invNumber.trim()) { toast("Add an invoice number first"); return; }
-    if (!inv.billName.trim()) { toast("Add a customer name first"); return; }
-    const t = recalc();
-    inv.total = t.total;
-    inv.savedAt = new Date().toISOString();
-    const list = load(KEYS.invoices, []);
-    const i = list.findIndex((x) => x.invNumber === inv.invNumber);
-    if (i >= 0) list[i] = inv; else list.push(inv);
-    store(KEYS.invoices, list);
-
-    // bump the counter past the highest number used
-    const n = parseInt(inv.invNumber, 10);
-    if (isFinite(n) && n >= settings.nextNumber) {
-      settings.nextNumber = n + 1;
-      store(KEYS.settings, settings);
+  let historyList = [];
+  async function openHistory() {
+    $("historyRows").innerHTML = '<tr><td colspan="6" class="muted">Loading…</td></tr>';
+    $("historySearch").value = "";
+    $("dlgHistory").showModal();
+    try {
+      historyList = (await api("invoices")).invoices;
+      renderHistory();
+    } catch (err) {
+      $("historyRows").innerHTML = "";
+      toast(err.message);
     }
-    toast(i >= 0 ? `Invoice ${inv.invNumber} updated` : `Invoice ${inv.invNumber} saved`);
   }
 
   function renderHistory() {
-    const list = load(KEYS.invoices, []).slice().sort((a, b) => (b.savedAt || "").localeCompare(a.savedAt || ""));
+    const q = $("historySearch").value.trim().toLowerCase();
+    const list = historyList.filter((x) => !q ||
+      [x.invoiceNumber, x.customerName, x.status, x.invoiceDate].join(" ").toLowerCase().includes(q));
     const tbody = $("historyRows");
     tbody.innerHTML = "";
     if (!list.length) {
-      tbody.innerHTML = '<tr><td colspan="5" class="muted">No saved invoices yet.</td></tr>';
+      tbody.innerHTML = `<tr><td colspan="6" class="muted">${historyList.length ? "No matches." : "No saved invoices yet."}</td></tr>`;
       return;
     }
     list.forEach((inv) => {
       const tr = document.createElement("tr");
-      [inv.invNumber, inv.invDate, inv.billName].forEach((v) => {
-        const td = document.createElement("td"); td.textContent = v || ""; tr.appendChild(td);
+      tr.className = "st-" + inv.status;
+      [inv.invoiceNumber, inv.invoiceDate, inv.customerName].forEach((v) => {
+        const td = document.createElement("td"); td.textContent = v ?? ""; tr.appendChild(td);
       });
+      const tdS = document.createElement("td");
+      const badge = document.createElement("span"); badge.className = "badge " + inv.status; badge.textContent = inv.status;
+      tdS.appendChild(badge); tr.appendChild(tdS);
       const tdT = document.createElement("td"); tdT.className = "num"; tdT.textContent = money.format(inv.total || 0); tr.appendChild(tdT);
+
       const tdA = document.createElement("td");
-      const open = document.createElement("button"); open.type = "button"; open.textContent = "Open";
-      open.onclick = () => { writeInvoice(inv); $("dlgHistory").close(); toast(`Opened invoice ${inv.invNumber}`); };
-      const dup = document.createElement("button"); dup.type = "button"; dup.textContent = "Copy";
-      dup.title = "Start a new invoice from this one";
-      dup.onclick = () => {
-        writeInvoice(Object.assign({}, inv, { invNumber: String(settings.nextNumber), invDate: today(), invPo: "" }));
-        updateDue(); $("dlgHistory").close(); toast("Copied into a new invoice");
+      const btn = (label, fn, title) => {
+        const b = document.createElement("button"); b.type = "button"; b.textContent = label;
+        if (title) b.title = title;
+        b.onclick = () => fn().catch((err) => toast(err.message));
+        tdA.append(b, " ");
       };
-      const del = document.createElement("button"); del.type = "button"; del.textContent = "Delete";
-      del.onclick = () => {
-        if (!confirm(`Delete invoice ${inv.invNumber}?`)) return;
-        store(KEYS.invoices, load(KEYS.invoices, []).filter((x) => x.invNumber !== inv.invNumber));
+      btn("Open", async () => {
+        const { invoice } = await api("invoice", undefined, `&id=${inv.id}`);
+        writeInvoice(invoice); $("dlgHistory").close(); toast(`Opened invoice ${invoice.invoiceNumber}`);
+      });
+      btn("Copy", async () => {
+        const { invoice } = await api("invoice", undefined, `&id=${inv.id}`);
+        writeInvoice(Object.assign({}, invoice, {
+          id: null, invoiceNumber: String(settings.nextNumber), invoiceDate: today(), dueDate: "", poNumber: "", status: "draft",
+        }));
+        $("dlgHistory").close(); toast("Copied into a new invoice");
+      }, "Start a new invoice from this one");
+      btn("Delete", async () => {
+        if (!confirm(`Delete invoice ${inv.invoiceNumber}? This can't be undone.`)) return;
+        await api("invoice_delete", { id: inv.id });
+        if (currentId === inv.id) currentId = null;
+        historyList = historyList.filter((x) => x.id !== inv.id);
         renderHistory();
-      };
-      tdA.append(open, " ", dup, " ", del);
+        toast(`Invoice ${inv.invoiceNumber} deleted`);
+      });
       tr.appendChild(tdA);
       tbody.appendChild(tr);
     });
   }
 
-  function exportBackup() {
-    const data = {
-      app: "cgcc-invoice", version: 1, exportedAt: new Date().toISOString(),
-      settings, customers: load(KEYS.customers, []), invoices: load(KEYS.invoices, []),
-    };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `cgcc-invoices-backup-${today()}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+  /* ---------- customers ---------- */
+  async function loadCustomers() {
+    customers = (await api("customers")).customers;
+    const sel = $("customerPick");
+    sel.length = 1;
+    customers.forEach((c) => sel.add(new Option(c.name, c.id)));
   }
 
-  function importBackup(file) {
+  async function saveCustomer() {
+    const c = readCustomer();
+    if (!c.name) { toast("Add a customer name first"); return; }
+    try {
+      const { customer } = await api("customer", c);
+      currentCustomerId = customer.id;
+      await loadCustomers();
+      saveDraft();
+      toast(`Saved customer ${customer.name}`);
+    } catch (err) { toast(err.message); }
+  }
+
+  function pickCustomer(id) {
+    const c = customers.find((x) => String(x.id) === String(id));
+    if (!c) return;
+    writeCustomer(c);
+    saveDraft();
+  }
+
+  /* ---------- backups ---------- */
+  async function exportBackup() {
+    try {
+      const data = await api("export");
+      delete data.ok;
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `cgcc-invoices-backup-${today()}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (err) { toast(err.message); }
+  }
+
+  /* Version 1 kept the address as one block: "Street\n[Suite\n]City, ST ZIP". */
+  function splitAddress(text) {
+    const lines = String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const out = { address1: "", address2: "", city: "", state: "", zip: "" };
+    const last = lines.length ? lines[lines.length - 1] : "";
+    const m = /^(.*?),?\s+([A-Za-z]{2})\.?\s+(\d{5}(?:-\d{4})?)$/.exec(last);
+    if (m) {
+      lines.pop();
+      out.city = m[1].replace(/,$/, "").trim(); out.state = m[2].toUpperCase(); out.zip = m[3];
+    }
+    out.address1 = lines.shift() || "";
+    out.address2 = lines.join(", ");
+    return out;
+  }
+
+  function legacyCustomer(c) {
+    return Object.assign({ name: c.billName, contactName: c.billContact, phone: c.billPhone, email: c.billEmail }, splitAddress(c.billAddress));
+  }
+
+  function legacyToImport(invoices, customerList, legacySettings) {
+    const skipped = [];
+    const inv = (invoices || []).filter((x) => {
+      const ok = /^\d+$/.test(String(x.invNumber || "").trim()) && x.billName;
+      if (!ok) skipped.push(x.invNumber || "(no number)");
+      return ok;
+    }).map((x) => ({
+      invoiceNumber: parseInt(x.invNumber, 10),
+      invoiceDate: x.invDate || today(),
+      dueDate: x.invDue || "",
+      terms: x.invTerms || "",
+      status: "sent",
+      poNumber: x.invPo || "",
+      customer: legacyCustomer(x),
+      shipSame: x.shipSame !== false,
+      shipName: x.shipName || "",
+      shipAddress: x.shipAddress || "",
+      shipVia: x.shipVia || "",
+      notes: x.notes || "",
+      taxRate: num(x.taxRate),
+      shipping: num(x.shipping),
+      items: (x.items || []).map((i) => ({ sku: i.sku, description: i.desc, quantity: num(i.qty), unitPrice: num(i.price) })),
+    }));
+    const body = { customers: (customerList || []).filter((c) => c.billName).map(legacyCustomer), invoices: inv };
+    if (legacySettings) body.settings = settingsToServer(legacySettings);
+    return { body, skipped };
+  }
+
+  async function runImport(body, skippedLocally = []) {
+    const r = await api("import", body);
+    const skipped = [...skippedLocally, ...r.skipped];
+    let msg = `Imported ${r.invoices} invoice(s) and ${r.customers} customer(s).`;
+    if (skipped.length) msg += ` Skipped ${skipped.length} (already saved or no number): ${skipped.join(", ")}.`;
+    await loadSettings();
+    await loadCustomers();
+    // An unsaved invoice on screen may now hold a number that the import used.
+    if (!currentId && num($("invNumber").value) < settings.nextNumber) {
+      const taken = (await api("invoices")).invoices.some((x) => String(x.invoiceNumber) === $("invNumber").value.trim());
+      if (taken) { $("invNumber").value = String(settings.nextNumber); saveDraft(); }
+    }
+    return msg;
+  }
+
+  function importFile(file) {
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
         const data = JSON.parse(reader.result);
-        if (data.app !== "cgcc-invoice") throw new Error("not a backup");
-        const byNum = new Map(load(KEYS.invoices, []).map((x) => [x.invNumber, x]));
-        (data.invoices || []).forEach((x) => byNum.set(x.invNumber, x));
-        store(KEYS.invoices, [...byNum.values()]);
-        const byName = new Map(load(KEYS.customers, []).map((x) => [x.billName, x]));
-        (data.customers || []).forEach((x) => byName.set(x.billName, x));
-        store(KEYS.customers, [...byName.values()]);
-        if (data.settings) {
-          settings = Object.assign({}, DEFAULT_SETTINGS, data.settings,
-            { nextNumber: Math.max(settings.nextNumber, data.settings.nextNumber || 0) });
-          store(KEYS.settings, settings);
-          renderBusiness();
+        if (data.app !== "cgcc-invoice") throw new Error("That file isn't an invoice backup.");
+        let msg;
+        if ((data.version || 1) >= 2) {
+          msg = await runImport({ customers: data.customers, invoices: data.invoices, settings: data.settings });
+        } else {
+          const { body, skipped } = legacyToImport(data.invoices, data.customers, data.settings);
+          msg = await runImport(body, skipped);
         }
-        renderHistory(); renderCustomers();
-        toast("Backup imported");
-      } catch {
-        toast("That file isn't a valid invoice backup");
+        if ($("dlgHistory").open) { historyList = (await api("invoices")).invoices; renderHistory(); }
+        toast(msg);
+      } catch (err) {
+        toast(err instanceof SyntaxError ? "That file isn't a valid backup." : err.message);
       }
     };
     reader.readAsText(file);
   }
 
-  /* ---------- saved customers ---------- */
-  const CUSTOMER_FIELDS = ["billName", "billContact", "billAddress", "billPhone", "billEmail", "shipName", "shipAddress", "shipVia"];
-
-  function renderCustomers() {
-    const sel = $("customerPick");
-    const list = load(KEYS.customers, []).sort((a, b) => a.billName.localeCompare(b.billName));
-    sel.length = 1;
-    list.forEach((c, i) => sel.add(new Option(c.billName, c.billName)));
+  /* Offer to move what version 1 saved in this browser into the database. */
+  function checkLegacyData() {
+    const inv = loadLocal(LEGACY.invoices, []);
+    const cus = loadLocal(LEGACY.customers, []);
+    if ((!inv.length && !cus.length) || loadLocal(LEGACY.dismissed, false)) return;
+    $("importBannerText").textContent =
+      `This browser has ${inv.length} invoice(s) and ${cus.length} customer(s) saved before the database was set up.`;
+    $("importBanner").hidden = false;
   }
-
-  function saveCustomer() {
-    const c = {};
-    CUSTOMER_FIELDS.forEach((f) => (c[f] = $(f).value));
-    c.shipSame = $("shipSame").checked;
-    if (!c.billName.trim()) { toast("Add a customer name first"); return; }
-    const list = load(KEYS.customers, []).filter((x) => x.billName !== c.billName);
-    list.push(c);
-    store(KEYS.customers, list);
-    renderCustomers();
-    toast(`Saved customer ${c.billName}`);
-  }
-
-  function pickCustomer(name) {
-    const c = load(KEYS.customers, []).find((x) => x.billName === name);
-    if (!c) return;
-    CUSTOMER_FIELDS.forEach((f) => ($(f).value = c[f] || ""));
-    $("shipSame").checked = c.shipSame !== false;
-    syncShipSame();
-    document.querySelectorAll("textarea.f").forEach(autoGrow);
-    saveDraft();
-  }
+  $("btnImportLocal").addEventListener("click", async () => {
+    $("btnImportLocal").disabled = true;
+    try {
+      const { body, skipped } = legacyToImport(loadLocal(LEGACY.invoices, []), loadLocal(LEGACY.customers, []), loadLocal(LEGACY.settings, null));
+      const msg = await runImport(body, skipped);
+      storeLocal(LEGACY.dismissed, true); // the old copy stays in the browser; just stop asking
+      $("importBanner").hidden = true;
+      toast(msg);
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      $("btnImportLocal").disabled = false;
+    }
+  });
+  $("btnImportDismiss").addEventListener("click", () => { storeLocal(LEGACY.dismissed, true); $("importBanner").hidden = true; });
 
   /* ---------- settings dialog ---------- */
   function openSettings() {
@@ -316,15 +515,17 @@
     Object.keys(DEFAULT_SETTINGS).forEach((k) => { if (form.elements[k]) form.elements[k].value = settings[k]; });
     $("dlgSettings").showModal();
   }
-  $("dlgSettings").addEventListener("close", () => {
+  $("dlgSettings").addEventListener("close", async () => {
     if ($("dlgSettings").returnValue !== "ok") return;
     const form = $("dlgSettings").querySelector("form");
-    Object.keys(DEFAULT_SETTINGS).forEach((k) => { if (form.elements[k]) settings[k] = form.elements[k].value; });
-    settings.nextNumber = parseInt(settings.nextNumber, 10) || DEFAULT_SETTINGS.nextNumber;
-    settings.taxRate = num(settings.taxRate);
-    store(KEYS.settings, settings);
-    renderBusiness();
-    toast("Business info saved");
+    const next = {};
+    Object.keys(DEFAULT_SETTINGS).forEach((k) => { if (form.elements[k]) next[k] = form.elements[k].value; });
+    try {
+      const r = await api("settings", settingsToServer(next));
+      settings = settingsFromServer(r.settings);
+      renderBusiness();
+      toast("Business info saved");
+    } catch (err) { toast(err.message); }
   });
 
   /* ---------- printing ----------
@@ -341,11 +542,11 @@
       m.textContent = ta.value;
       ta.classList.add("has-mirror");
     });
+    const city = $("billCity").value.trim(), st = $("billState").value.trim(), zip = $("billZip").value.trim();
+    $("billCszPrint").textContent = [city, [st, zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
   }
   window.addEventListener("beforeprint", preparePrint);
   window.cgccPreparePrint = preparePrint;
-
-  function fmt2(el) { if (el.value !== "") el.value = num(el.value).toFixed(2); }
 
   /* ---------- wiring ---------- */
   $("itemRows").addEventListener("focusout", (e) => { if (e.target.matches(".price")) fmt2(e.target); });
@@ -361,6 +562,12 @@
     if (el.matches("textarea")) autoGrow(el);
     saveDraft();
   }));
+  // A new company name in Bill To means a different customer, not a rename of the picked one.
+  $("billName").addEventListener("change", () => {
+    const c = customers.find((x) => x.id === currentCustomerId);
+    if (c && c.name !== $("billName").value.trim()) currentCustomerId = null;
+  });
+  $("invStatus").addEventListener("change", saveDraft);
   $("shipSame").addEventListener("change", () => { syncShipSame(); saveDraft(); });
 
   $("btnNew").addEventListener("click", () => {
@@ -370,20 +577,35 @@
   $("btnPrint").addEventListener("click", () => {
     const old = document.title;
     const name = $("billName").value.trim();
-    document.title = `Invoice ${$("invNumber").value}${name ? " - " + name : ""}`; // default PDF filename
+    document.title = `Invoice ${$("invNumber").value}${name ? " - " + name : ""}`; // default PDF file name
     window.print();
     document.title = old;
   });
-  $("btnHistory").addEventListener("click", () => { renderHistory(); $("dlgHistory").showModal(); });
+  $("btnHistory").addEventListener("click", openHistory);
+  $("historySearch").addEventListener("input", renderHistory);
   $("btnSettings").addEventListener("click", openSettings);
   $("btnExport").addEventListener("click", exportBackup);
-  $("fileImport").addEventListener("change", (e) => { if (e.target.files[0]) importBackup(e.target.files[0]); e.target.value = ""; });
+  $("fileImport").addEventListener("change", (e) => { if (e.target.files[0]) importFile(e.target.files[0]); e.target.value = ""; });
   $("btnSaveCustomer").addEventListener("click", saveCustomer);
   $("customerPick").addEventListener("change", (e) => { pickCustomer(e.target.value); e.target.value = ""; });
+  $("btnLogout").addEventListener("click", async () => {
+    try { await api("logout", {}); } catch { /* ignore */ }
+    location.reload();
+  });
 
   /* ---------- start ---------- */
   renderBusiness();
-  renderCustomers();
-  const draft = load(KEYS.draft, null);
-  if (draft) writeInvoice(draft); else newInvoice();
+  (async function start() {
+    try {
+      const { signedIn } = await api("session");
+      if (!signedIn) await requireLogin();
+      await loadSettings();
+      await loadCustomers();
+    } catch (err) {
+      toast(err.message);
+    }
+    const draft = loadLocal(DRAFT_KEY, null);
+    if (draft) writeInvoice(draft); else newInvoice();
+    checkLegacyData();
+  })();
 })();
