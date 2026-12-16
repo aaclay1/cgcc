@@ -260,11 +260,13 @@ dialog menu label.button { display: inline-flex; align-items: center; }
 .paper .print-text.inline { display: inline; }
 
 /* ---------- estimate mode ---------- */
-.doc-toggle { display: inline-flex; border: 1px solid #999; border-radius: 999px; overflow: hidden; margin-bottom: .4rem; }
-.doc-toggle label { font-size: .75rem; padding: .2rem .7rem; cursor: pointer; color: #333; }
-.doc-toggle input { position: absolute; opacity: 0; pointer-events: none; }
-.doc-toggle label:has(input:checked) { background: var(--black); color: #fff; }
-.doc-toggle label:has(input:focus-visible) { outline: 2px solid var(--silver-dark); }
+.tool-check {
+  display: inline-flex; align-items: center; gap: .4rem; font-size: .9rem; color: #eee;
+  padding: .45rem .85rem; border: 1px solid #555; border-radius: 6px; cursor: pointer;
+  background: linear-gradient(#3a3a3a, #1e1e1e);
+}
+.tool-check:has(input:checked) { border-color: var(--silver); background: #555; }
+.tool-check input { width: 1rem; height: 1rem; margin: 0; accent-color: #d7d9dc; }
 .is-estimate .invoice-only { display: none !important; }
 .estimate-only { display: none; }
 .is-estimate .estimate-only { display: revert; }

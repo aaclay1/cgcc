@@ -15,6 +15,7 @@
     <span>Cougar Guy Customs <small>Invoice Generator</small></span>
   </div>
   <nav class="actions">
+    <label class="tool-check"><input type="checkbox" id="chkEstimate"> Estimate</label>
     <button type="button" id="btnNew">New</button>
     <button type="button" id="btnSave">Save</button>
     <button type="button" id="btnHistory">Saved invoices</button>
@@ -45,10 +46,6 @@
         </div>
       </div>
       <div class="title-block">
-        <div class="doc-toggle no-print" role="radiogroup" aria-label="Document type">
-          <label><input type="radio" name="docType" value="invoice" checked> Invoice</label>
-          <label><input type="radio" name="docType" value="estimate"> Estimate</label>
-        </div>
         <h1 id="docTitle">INVOICE</h1>
         <table class="meta">
           <tr><th id="numLabel">Invoice #</th><td><input id="invNumber" class="f"></td></tr>

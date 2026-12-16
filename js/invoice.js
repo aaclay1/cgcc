@@ -202,21 +202,20 @@
   function syncShipSame() { $("invoice").classList.toggle("shipping-same", $("shipSame").checked); }
 
   /* ---------- invoice / estimate ---------- */
-  const docType = () => (document.querySelector('input[name="docType"]:checked') || {}).value || "invoice";
+  const docType = () => ($("chkEstimate").checked ? "estimate" : "invoice");
   const docName = (t = docType()) => (t === "estimate" ? "Estimate" : "Invoice");
   function setDocType(t) {
-    const radio = document.querySelector(`input[name="docType"][value="${t === "estimate" ? "estimate" : "invoice"}"]`);
-    radio.checked = true;
+    $("chkEstimate").checked = t === "estimate";
     syncDocType();
   }
   function syncDocType() {
     const est = docType() === "estimate";
     $("invoice").classList.toggle("is-estimate", est);
-    $("docTitle").textContent = est ? "ESTIMATE ONLY" : "INVOICE";
+    $("docTitle").textContent = est ? "Estimate Only" : "INVOICE";
     $("numLabel").textContent = est ? "Estimate #" : "Invoice #";
     $("totalLabel").textContent = est ? "Estimate Total" : "Total Due";
   }
-  document.querySelectorAll('input[name="docType"]').forEach((r) => r.addEventListener("change", () => { syncDocType(); saveDraft(); }));
+  $("chkEstimate").addEventListener("change", () => { syncDocType(); saveDraft(); });
 
   /* ---------- customer fields ---------- */
   const CUST = { name: "billName", contactName: "billContact", address1: "billAddress1", address2: "billAddress2",
@@ -608,9 +607,6 @@
     await loadHtml2pdf();
     preparePrint();
     const el = $("invoice");
-    // html2pdf copies the page into the document, and the copied Invoice/Estimate radio
-    // buttons join the same group and can flip the real one. Put it back afterwards.
-    const type = docType();
     el.classList.add("paper");
     try {
       const blob = await window.html2pdf().set({
@@ -629,7 +625,6 @@
       });
     } finally {
       el.classList.remove("paper");
-      setDocType(type);
     }
   }
   window.cgccMakePdf = makePdfBase64;

@@ -10,7 +10,7 @@ stored in MySQL through a small PHP API. There's no build step.
 - Totals: total qty, subtotal, tax %, shipping and total due. Terms (Due on receipt, Net 15/30,
   Prepaid) set the due date.
 - Customer PO #, Ship To / Ship via, and status (draft, sent, paid, void).
-- An **Invoice / Estimate** toggle. In estimate mode the title reads "ESTIMATE ONLY", the
+- An **Estimate** checkbox in the top bar. When checked, the title reads "Estimate Only", the
   terms and due date are hidden, and the total reads "Estimate Total". Invoices and
   estimates share one number sequence.
 - **Email PDF** saves the document, builds the PDF in the browser and emails it to the
