@@ -1,4 +1,4 @@
 # Only index.php is meant to be reached from the web.
-<FilesMatch "^(config|config\.sample|lib)\.php$">
+<FilesMatch "^(config|config\.sample|lib|mail)\.php$">
   Require all denied
 </FilesMatch>

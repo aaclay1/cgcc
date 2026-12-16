@@ -105,6 +105,7 @@ $pdo = new PDO(
 );
 
 require __DIR__ . '/lib.php';
+require __DIR__ . '/mail.php';
 
 $routes = [
     'GET' => [
@@ -121,6 +122,7 @@ $routes = [
         'invoice' => fn() => ok(['invoice' => saveInvoice($pdo, $body)]),
         'invoice_delete' => fn() => ok(deleteInvoice($pdo, (int)($body['id'] ?? 0))),
         'import' => fn() => ok(importAll($pdo, $body)),
+        'email' => fn() => ok(emailInvoice($pdo, $config, $body)),
     ],
 ];
 

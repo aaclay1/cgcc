@@ -226,7 +226,7 @@ dialog menu label.button { display: inline-flex; align-items: center; }
   .items tbody tr:nth-child(even) td { background: none; }
   .items tr { break-inside: avoid; }
   .empty-print { display: none; }
-  textarea.f.has-mirror { display: none; }
+  .f.has-mirror { display: none !important; }
   .csz { display: none !important; }
   .party input.f:placeholder-shown,
   .ship-via:has(input:placeholder-shown),
@@ -234,5 +234,44 @@ dialog menu label.button { display: inline-flex; align-items: center; }
   .print-text { display: block !important; white-space: pre-wrap; overflow-wrap: anywhere; padding: .15rem 0; }
 }
 .print-text { display: none; }
-@media print { .print-text:empty { display: none !important; } }
+.print-text.strong { font-weight: 700; }
+.print-text.num { text-align: right; }
+.meta .print-text { text-align: left; }
+@media print {
+  .print-text:empty { display: none !important; }
+  .print-text.inline { display: inline !important; }
+}
+
+/* ---------- paper look for the emailed PDF ----------
+   Same rules as @media print, applied to the invoice while it is captured. */
+.page.paper { box-shadow: none; width: 7.7in; min-height: 10.1in; padding: 0; margin: 0; }
+.paper .no-print, .paper .csz, .paper .f.has-mirror, .paper .empty-print { display: none !important; }
+.paper .f { background: transparent; border-color: transparent; padding-left: 0; padding-right: 0; resize: none; }
+.paper .f::placeholder { color: transparent; }
+.paper select.f { appearance: none; -webkit-appearance: none; }
+.paper input[type=date].f::-webkit-calendar-picker-indicator { display: none; }
+.paper input[type=number].f::-webkit-inner-spin-button { display: none; }
+.paper .items tbody tr:nth-child(even) td { background: none; }
+.paper .party input.f:placeholder-shown,
+.paper .ship-via:has(input:placeholder-shown),
+.paper .meta tr:has(#invPo:placeholder-shown) { display: none; }
+.paper .print-text { display: block; white-space: pre-wrap; overflow-wrap: anywhere; padding: .15rem 0; }
+.paper .print-text:empty { display: none; }
+.paper .print-text.inline { display: inline; }
+
+/* ---------- estimate mode ---------- */
+.doc-toggle { display: inline-flex; border: 1px solid #999; border-radius: 999px; overflow: hidden; margin-bottom: .4rem; }
+.doc-toggle label { font-size: .75rem; padding: .2rem .7rem; cursor: pointer; color: #333; }
+.doc-toggle input { position: absolute; opacity: 0; pointer-events: none; }
+.doc-toggle label:has(input:checked) { background: var(--black); color: #fff; }
+.doc-toggle label:has(input:focus-visible) { outline: 2px solid var(--silver-dark); }
+.is-estimate .invoice-only { display: none !important; }
+.estimate-only { display: none; }
+.is-estimate .estimate-only { display: revert; }
+.history .badge.estimate { background: #fff1d6; color: #6b4a00; }
+
+/* ---------- email dialog ---------- */
+#dlgEmail .check { display: flex; gap: .4rem; align-items: center; font-weight: 400; }
+#dlgEmail .check input { width: auto; display: inline; margin: 0; }
+#emailStatus { min-height: 1.2em; font-size: .85rem; margin: .4rem 0 0; }
 #fileImport { display: none !important; }

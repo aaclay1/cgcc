@@ -201,6 +201,23 @@
 
   function syncShipSame() { $("invoice").classList.toggle("shipping-same", $("shipSame").checked); }
 
+  /* ---------- invoice / estimate ---------- */
+  const docType = () => (document.querySelector('input[name="docType"]:checked') || {}).value || "invoice";
+  const docName = (t = docType()) => (t === "estimate" ? "Estimate" : "Invoice");
+  function setDocType(t) {
+    const radio = document.querySelector(`input[name="docType"][value="${t === "estimate" ? "estimate" : "invoice"}"]`);
+    radio.checked = true;
+    syncDocType();
+  }
+  function syncDocType() {
+    const est = docType() === "estimate";
+    $("invoice").classList.toggle("is-estimate", est);
+    $("docTitle").textContent = est ? "ESTIMATE ONLY" : "INVOICE";
+    $("numLabel").textContent = est ? "Estimate #" : "Invoice #";
+    $("totalLabel").textContent = est ? "Estimate Total" : "Total Due";
+  }
+  document.querySelectorAll('input[name="docType"]').forEach((r) => r.addEventListener("change", () => { syncDocType(); saveDraft(); }));
+
   /* ---------- customer fields ---------- */
   const CUST = { name: "billName", contactName: "billContact", address1: "billAddress1", address2: "billAddress2",
     city: "billCity", state: "billState", zip: "billZip", phone: "billPhone", email: "billEmail" };
@@ -219,6 +236,7 @@
   function readInvoice() {
     return {
       id: currentId,
+      docType: docType(),
       invoiceNumber: $("invNumber").value.trim(),
       invoiceDate: $("invDate").value,
       dueDate: $("invDue").value,
@@ -239,6 +257,7 @@
 
   function writeInvoice(inv) {
     currentId = inv.id || null;
+    setDocType(inv.docType);
     $("invNumber").value = inv.invoiceNumber ?? "";
     $("invDate").value = inv.invoiceDate || today();
     $("invDue").value = inv.dueDate || "";
@@ -274,8 +293,8 @@
   /* ---------- save invoice ---------- */
   async function saveInvoice() {
     const inv = readInvoice();
-    if (!/^\d+$/.test(inv.invoiceNumber)) { toast("Invoice number must be a whole number"); return; }
-    if (!inv.customer.name) { toast("Add a customer name first"); return; }
+    if (!/^\d+$/.test(inv.invoiceNumber)) { toast(`${docName()} number must be a whole number`); return null; }
+    if (!inv.customer.name) { toast("Add a customer name first"); return null; }
     $("btnSave").disabled = true;
     try {
       const { invoice } = await api("invoice", inv);
@@ -284,9 +303,11 @@
       settings.nextNumber = Math.max(settings.nextNumber, invoice.invoiceNumber + 1);
       saveDraft();
       await loadCustomers();
-      toast(inv.id ? `Invoice ${invoice.invoiceNumber} updated` : `Invoice ${invoice.invoiceNumber} saved`);
+      toast(`${docName(invoice.docType)} ${invoice.invoiceNumber} ${inv.id ? "updated" : "saved"}`);
+      return invoice;
     } catch (err) {
       toast(err.message);
+      return null;
     } finally {
       $("btnSave").disabled = false;
     }
@@ -310,7 +331,7 @@
   function renderHistory() {
     const q = $("historySearch").value.trim().toLowerCase();
     const list = historyList.filter((x) => !q ||
-      [x.invoiceNumber, x.customerName, x.status, x.invoiceDate].join(" ").toLowerCase().includes(q));
+      [x.invoiceNumber, x.customerName, x.status, x.invoiceDate, x.docType].join(" ").toLowerCase().includes(q));
     const tbody = $("historyRows");
     tbody.innerHTML = "";
     if (!list.length) {
@@ -324,6 +345,10 @@
         const td = document.createElement("td"); td.textContent = v ?? ""; tr.appendChild(td);
       });
       const tdS = document.createElement("td");
+      if (inv.docType === "estimate") {
+        const e = document.createElement("span"); e.className = "badge estimate"; e.textContent = "estimate";
+        tdS.append(e, " ");
+      }
       const badge = document.createElement("span"); badge.className = "badge " + inv.status; badge.textContent = inv.status;
       tdS.appendChild(badge); tr.appendChild(tdS);
       const tdT = document.createElement("td"); tdT.className = "num"; tdT.textContent = money.format(inv.total || 0); tr.appendChild(tdT);
@@ -337,7 +362,7 @@
       };
       btn("Open", async () => {
         const { invoice } = await api("invoice", undefined, `&id=${inv.id}`);
-        writeInvoice(invoice); $("dlgHistory").close(); toast(`Opened invoice ${invoice.invoiceNumber}`);
+        writeInvoice(invoice); $("dlgHistory").close(); toast(`Opened ${docName(invoice.docType).toLowerCase()} ${invoice.invoiceNumber}`);
       });
       btn("Copy", async () => {
         const { invoice } = await api("invoice", undefined, `&id=${inv.id}`);
@@ -347,12 +372,12 @@
         $("dlgHistory").close(); toast("Copied into a new invoice");
       }, "Start a new invoice from this one");
       btn("Delete", async () => {
-        if (!confirm(`Delete invoice ${inv.invoiceNumber}? This can't be undone.`)) return;
+        if (!confirm(`Delete ${docName(inv.docType).toLowerCase()} ${inv.invoiceNumber}? This can't be undone.`)) return;
         await api("invoice_delete", { id: inv.id });
         if (currentId === inv.id) currentId = null;
         historyList = historyList.filter((x) => x.id !== inv.id);
         renderHistory();
-        toast(`Invoice ${inv.invoiceNumber} deleted`);
+        toast(`${docName(inv.docType)} ${inv.invoiceNumber} deleted`);
       });
       tr.appendChild(tdA);
       tbody.appendChild(tr);
@@ -532,20 +557,140 @@
      Textareas don't grow to fit their text when the page is re-laid out for
      paper, so print a plain-text copy of each one instead. */
   function preparePrint() {
-    document.querySelectorAll("#invoice textarea.f").forEach((ta) => {
-      let m = ta.nextElementSibling;
+    // Paper gets plain text instead of form fields: no clipped letters, and dates read 12/16/2026.
+    document.querySelectorAll("#invoice .f").forEach((el) => {
+      if (el.closest(".no-print, .csz")) return;
+      let m = el.nextElementSibling;
       if (!m || !m.classList.contains("print-text")) {
         m = document.createElement("div");
         m.className = "print-text";
-        ta.after(m);
+        ["pct", "num", "strong"].forEach((c) => { if (el.classList.contains(c)) m.classList.add(c === "pct" ? "inline" : c); });
+        el.after(m);
       }
-      m.textContent = ta.value;
-      ta.classList.add("has-mirror");
+      m.textContent = printValue(el);
+      el.classList.add("has-mirror");
     });
     const city = $("billCity").value.trim(), st = $("billState").value.trim(), zip = $("billZip").value.trim();
     $("billCszPrint").textContent = [city, [st, zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
   }
+  function printValue(el) {
+    if (el.tagName === "SELECT") return el.options[el.selectedIndex]?.text || "";
+    const v = el.value.trim();
+    if (!v) return "";
+    if (el.type === "date") { const [y, m, d] = v.split("-"); return `${+m}/${+d}/${y}`; }
+    if (el.id === "shipping") return money.format(num(v));
+    if (el.classList.contains("price")) return num(v).toFixed(2);
+    return el.value;
+  }
   window.addEventListener("beforeprint", preparePrint);
+  function pdfBaseName() {
+    const name = $("billName").value.trim();
+    return `${docName()} ${$("invNumber").value.trim()}${name ? " - " + name : ""}`;
+  }
+
+  /* ---------- PDF for email ----------
+     html2pdf (vendored in js/vendor) draws the invoice to a Letter PDF in the browser.
+     It's ~1 MB, so it only loads the first time someone emails. */
+  let html2pdfLoading;
+  function loadHtml2pdf() {
+    if (window.html2pdf) return Promise.resolve();
+    html2pdfLoading = html2pdfLoading || new Promise((resolve, reject) => {
+      const sc = document.createElement("script");
+      sc.src = "js/vendor/html2pdf.bundle.min.js";
+      sc.onload = () => resolve();
+      sc.onerror = () => { html2pdfLoading = null; reject(new Error("Couldn't load the PDF maker.")); };
+      document.head.appendChild(sc);
+    });
+    return html2pdfLoading;
+  }
+
+  async function makePdfBase64() {
+    await loadHtml2pdf();
+    preparePrint();
+    const el = $("invoice");
+    // html2pdf copies the page into the document, and the copied Invoice/Estimate radio
+    // buttons join the same group and can flip the real one. Put it back afterwards.
+    const type = docType();
+    el.classList.add("paper");
+    try {
+      const blob = await window.html2pdf().set({
+        margin: 0.4,
+        filename: pdfBaseName() + ".pdf",
+        image: { type: "jpeg", quality: 0.95 },
+        html2canvas: { scale: 2, backgroundColor: "#ffffff", useCORS: true },
+        jsPDF: { unit: "in", format: "letter", orientation: "portrait" },
+        pagebreak: { mode: ["css", "legacy"], avoid: "tr" },
+      }).from(el).outputPdf("blob");
+      return await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result).split(",")[1]);
+        r.onerror = () => reject(new Error("Couldn't read the PDF."));
+        r.readAsDataURL(blob);
+      });
+    } finally {
+      el.classList.remove("paper");
+      setDocType(type);
+    }
+  }
+  window.cgccMakePdf = makePdfBase64;
+
+  /* ---------- email ---------- */
+  function openEmail() {
+    const kind = docName();
+    const n = $("invNumber").value.trim();
+    const contact = $("billContact").value.trim() || $("billName").value.trim();
+    $("emailTitle").textContent = `Email ${kind.toLowerCase()} PDF`;
+    $("emailTo").value = $("billEmail").value.trim();
+    $("emailSubject").value = `${kind} ${n} from ${settings.name}`;
+    $("emailMessage").value =
+      `Hi${contact ? " " + contact : ""},\n\n` +
+      (docType() === "estimate"
+        ? `Attached is estimate ${n} for ${$("tTotal").textContent}. Let me know if you have any questions.`
+        : `Attached is invoice ${n} for ${$("tTotal").textContent}.${$("invDue").value ? " Payment terms: " + $("invTerms").value + "." : ""}`) +
+      `\n\nThank you,\n${settings.owner}\n${settings.name}\n${settings.phone}`;
+    $("emailStatus").textContent = "";
+    $("dlgEmail").showModal();
+    ($("emailTo").value ? $("btnEmailSend") : $("emailTo")).focus();
+  }
+
+  $("emailForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const to = $("emailTo").value.trim();
+    if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+(\s*[,;]\s*[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+)*$/.test(to)) {
+      $("emailStatus").textContent = "Enter a valid email address (separate several with commas).";
+      return;
+    }
+    const send = $("btnEmailSend");
+    send.disabled = true;
+    try {
+      // Fill in the customer's email if it was blank, so it's saved with them.
+      if (!$("billEmail").value.trim() && !/[,;]/.test(to)) $("billEmail").value = to;
+      $("emailStatus").textContent = "Saving…";
+      const saved = await saveInvoice();
+      if (!saved) { $("emailStatus").textContent = "Save failed, so nothing was sent."; return; }
+      $("emailStatus").textContent = "Making the PDF…";
+      const pdf = await makePdfBase64();
+      $("emailStatus").textContent = "Sending…";
+      const r = await api("email", {
+        invoiceId: saved.id,
+        to,
+        subject: $("emailSubject").value.trim(),
+        message: $("emailMessage").value,
+        filename: pdfBaseName() + ".pdf",
+        pdf,
+        copyToMe: $("emailCopy").checked,
+      });
+      if (r.status) $("invStatus").value = r.status;
+      saveDraft();
+      $("dlgEmail").close();
+      toast(`${docName()} ${saved.invoiceNumber} emailed to ${to}`);
+    } catch (err) {
+      $("emailStatus").textContent = err.message;
+    } finally {
+      send.disabled = false;
+    }
+  });
+  $("btnEmailCancel").addEventListener("click", () => $("dlgEmail").close());
   window.cgccPreparePrint = preparePrint;
 
   /* ---------- wiring ---------- */
@@ -574,10 +719,10 @@
     if (confirm("Start a new invoice? Unsaved changes to this one will be lost.")) newInvoice();
   });
   $("btnSave").addEventListener("click", saveInvoice);
+  $("btnEmail").addEventListener("click", openEmail);
   $("btnPrint").addEventListener("click", () => {
     const old = document.title;
-    const name = $("billName").value.trim();
-    document.title = `Invoice ${$("invNumber").value}${name ? " - " + name : ""}`; // default PDF file name
+    document.title = pdfBaseName(); // default PDF file name
     window.print();
     document.title = old;
   });

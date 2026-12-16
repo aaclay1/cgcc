@@ -10,6 +10,12 @@ stored in MySQL through a small PHP API. There's no build step.
 - Totals: total qty, subtotal, tax %, shipping and total due. Terms (Due on receipt, Net 15/30,
   Prepaid) set the due date.
 - Customer PO #, Ship To / Ship via, and status (draft, sent, paid, void).
+- An **Invoice / Estimate** toggle. In estimate mode the title reads "ESTIMATE ONLY", the
+  terms and due date are hidden, and the total reads "Estimate Total". Invoices and
+  estimates share one number sequence.
+- **Email PDF** saves the document, builds the PDF in the browser and emails it to the
+  customer as an attachment. It can BCC a copy to the business email. A draft is marked as
+  sent once it's emailed.
 - Saved customers and saved invoices in MySQL, searchable, with Open, Copy and Delete.
   Invoice numbers count up automatically.
 - **Print / Save PDF** gives a one-page Letter invoice.
@@ -27,26 +33,38 @@ js/invoice.js            app logic
 assets/logo.png          logo
 api/index.php            JSON API (sign-in, customers, invoices, settings, import/export)
 api/lib.php              database code (PDO, prepared statements)
+api/mail.php             sends the PDF by SMTP
+api/vendor/PHPMailer/    PHPMailer 7.2.0 (LGPL-2.1), used by mail.php
+js/vendor/               html2pdf.js 0.14.0 (MIT), loaded only when emailing
 api/config.sample.php    copy to api/config.php on the server (config.php is git-ignored)
 sql/001_schema.sql       tables: customers, invoices, invoice_items, settings
 sql/002_terms_shipping.sql  adds terms + ship-to columns to invoices
+sql/003_estimates.sql    adds the invoice/estimate type
 ```
 
 ## Setting it up on Hostinger
 1. **Database.** In hPanel → Databases → MySQL Databases, create a database and user.
    Note the database name, user name and password.
 2. **Tables.** Open phpMyAdmin for that database. In the SQL tab, run
-   `sql/001_schema.sql`, then `sql/002_terms_shipping.sql`.
-   If you already ran the SQL from the chat, run only `002`.
+   `sql/001_schema.sql`, then `sql/002_terms_shipping.sql`, then `sql/003_estimates.sql`.
+   If you already ran the SQL from the chat, start at `002`.
 3. **Subdomain.** In Domains → Subdomains, create `cgcc` under `claysites.com`. Upload this
    repo's files into its folder (for example `public_html/cgcc`), or connect the repo under
    Advanced → Git.
 4. **Config.** In File Manager, copy `api/config.sample.php` to `api/config.php`. Fill in the
    database details and an `app_password`. That password is what you type to sign in.
-5. **PHP version.** Use PHP 8.1 or newer (hPanel → Advanced → PHP Configuration).
-6. **SSL.** Turn on SSL for the subdomain, so the password and data travel encrypted.
+5. **Email.** Fill in the `smtp` block in `api/config.php`. With the Gmail address:
+   turn on 2-Step Verification for that Google account, create an App Password at
+   https://myaccount.google.com/apppasswords, and paste it in as `pass`. The normal
+   Gmail password won't work. Gmail allows about 500 emails a day.
+   To use a Hostinger mailbox instead, set host `smtp.hostinger.com`, port 465,
+   secure `ssl`, and that mailbox's address and password. Replies still go to the
+   Business info email.
+6. **PHP version.** Use PHP 8.1 or newer (hPanel → Advanced → PHP Configuration).
+7. **SSL.** Turn on SSL for the subdomain, so the password and data travel encrypted.
 
-`api/.htaccess` stops the web from opening `config.php` and `lib.php` directly.
+`api/.htaccess` stops the web from opening `config.php`, `lib.php` and `mail.php` directly, and
+`api/vendor/.htaccess` blocks the vendored library.
 `sql/.htaccess` does the same for the SQL files.
 
 ## Notes

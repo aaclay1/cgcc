@@ -8,6 +8,7 @@ const SETTING_KEYS = [
     'default_notes', 'footer',
 ];
 const STATUSES = ['draft', 'sent', 'paid', 'void'];
+const DOC_TYPES = ['invoice', 'estimate'];
 
 /* ---------- helpers ---------- */
 function str($v, int $max = 0): ?string
@@ -167,13 +168,14 @@ function deleteCustomer(PDO $pdo, int $id): array
 /* ---------- invoices ---------- */
 function listInvoices(PDO $pdo): array
 {
-    $rows = $pdo->query('SELECT i.id, i.invoice_number, i.invoice_date, i.due_date, i.status, i.total,
+    $rows = $pdo->query('SELECT i.id, i.invoice_number, i.doc_type, i.invoice_date, i.due_date, i.status, i.total,
                                 c.name AS customer_name
                          FROM invoices i JOIN customers c ON c.id = i.customer_id
                          ORDER BY i.invoice_number DESC')->fetchAll();
     return array_map(fn($r) => [
         'id' => (int)$r['id'],
         'invoiceNumber' => (int)$r['invoice_number'],
+        'docType' => $r['doc_type'],
         'invoiceDate' => $r['invoice_date'],
         'dueDate' => $r['due_date'],
         'status' => $r['status'],
@@ -196,6 +198,7 @@ function getInvoice(PDO $pdo, int $id): array
     return [
         'id' => (int)$r['id'],
         'invoiceNumber' => (int)$r['invoice_number'],
+        'docType' => $r['doc_type'],
         'customerId' => (int)$r['customer_id'],
         'customer' => getCustomer($pdo, (int)$r['customer_id']),
         'poNumber' => $r['po_number'] ?? '',
@@ -231,6 +234,8 @@ function writeInvoice(PDO $pdo, array $b): int
     $date = validDate($b['invoiceDate'] ?? null) ?? fail('Invoice date is required.');
     $status = $b['status'] ?? 'draft';
     if (!in_array($status, STATUSES, true)) fail('Invalid status.');
+    $docType = $b['docType'] ?? 'invoice';
+    if (!in_array($docType, DOC_TYPES, true)) fail('Invalid document type.');
     if (!is_array($b['customer'] ?? null)) fail('Customer is required.');
 
     $customerId = upsertCustomer($pdo, $b['customer']);
@@ -258,16 +263,16 @@ function writeInvoice(PDO $pdo, array $b): int
     $st = $pdo->prepare('SELECT id FROM invoices WHERE invoice_number = ?');
     $st->execute([$number]);
     $owner = (int)($st->fetchColumn() ?: 0);
-    if ($owner && $owner !== $id) fail("Invoice $number already exists. Open it from Saved invoices, or use another number.", 409);
+    if ($owner && $owner !== $id) fail("Number $number is already used. Open it from Saved invoices, or use another number.", 409);
 
     $vals = [
-        $number, $customerId, str($b['poNumber'] ?? null, 100), $date, validDate($b['dueDate'] ?? null),
+        $number, $docType, $customerId, str($b['poNumber'] ?? null, 100), $date, validDate($b['dueDate'] ?? null),
         str($b['terms'] ?? null, 50), $status, $taxRate, $shipping, $subtotal, $taxAmount, $total,
         str($b['notes'] ?? null),
         empty($b['shipSame']) ? 0 : 1, str($b['shipName'] ?? null, 200), str($b['shipAddress'] ?? null),
         str($b['shipVia'] ?? null, 100),
     ];
-    $cols = 'invoice_number=?, customer_id=?, po_number=?, invoice_date=?, due_date=?, terms=?, status=?,
+    $cols = 'invoice_number=?, doc_type=?, customer_id=?, po_number=?, invoice_date=?, due_date=?, terms=?, status=?,
              tax_rate=?, shipping=?, subtotal=?, tax_amount=?, total=?, notes=?,
              ship_same=?, ship_name=?, ship_address=?, ship_via=?';
 
