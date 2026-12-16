@@ -1,0 +1,11 @@
+# Serve text files as UTF-8 (otherwise symbols like × and … show up garbled).
+AddDefaultCharset UTF-8
+AddCharset UTF-8 .js .css .html .json
+
+# Make browsers check for a newer copy of the app files on every visit,
+# so an upload shows up right away instead of an old cached copy.
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|js|css)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
